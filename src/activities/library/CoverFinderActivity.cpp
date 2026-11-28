@@ -305,11 +305,11 @@ void CoverFinderActivity::activateIndex(const int index) {
 }
 
 void CoverFinderActivity::openPicker(const int entry) {
-  std::string title;
   std::string path;
   {
     // The render task reads the same index file while it draws the grid.
     RenderLock lock(*this);
+    std::string title;
     if (!bookAt(entry, title, path)) return;
     // The picker reads and writes the card; WiFi stays on for the next book.
     index.close();

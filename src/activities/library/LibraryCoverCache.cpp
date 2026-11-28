@@ -10,6 +10,9 @@
 #include <Memory.h>
 #include <Xtc.h>
 
+#include <algorithm>
+#include <iterator>
+
 #include "components/UITheme.h"
 
 namespace {
@@ -75,10 +78,8 @@ bool LibraryCoverCache::paint(const GfxRenderer& renderer, const Rect rect, cons
 }
 
 bool LibraryCoverCache::hasWork() const {
-  for (const auto& slot : slots) {
-    if (slot.state == State::Queued && slot.lastFrame == frame) return true;
-  }
-  return false;
+  return std::any_of(std::begin(slots), std::end(slots),
+                     [this](const Slot& slot) { return slot.state == State::Queued && slot.lastFrame == frame; });
 }
 
 bool LibraryCoverCache::thumbPaths(const std::string& book, std::string& thumb, std::string& marker) const {
@@ -125,14 +126,10 @@ LibraryCoverCache::Generated LibraryCoverCache::generateThumb(const std::string&
 }
 
 bool LibraryCoverCache::loadNext() {
-  Slot* next = nullptr;
-  for (auto& slot : slots) {
-    if (slot.state == State::Queued && slot.lastFrame == frame) {
-      next = &slot;
-      break;
-    }
-  }
-  if (!next) return false;
+  Slot* const next = std::find_if(std::begin(slots), std::end(slots), [this](const Slot& slot) {
+    return slot.state == State::Queued && slot.lastFrame == frame;
+  });
+  if (next == std::end(slots)) return false;
   // Placeholder stays for this visit unless the thumb is made.
   next->state = State::NoCover;
   const Generated result = generateThumb(next->book);

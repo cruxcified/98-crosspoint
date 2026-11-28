@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 #include "CoverPickerActivity.h"
 #include "CrossPointSettings.h"
@@ -815,7 +816,8 @@ bool LibraryListActivity::buildShelves() {
   {
     std::vector<std::string> folds;
     folds.reserve(bucketCount);
-    for (const auto& name : shelfNames) folds.push_back(library::fold(name));
+    std::transform(shelfNames.begin(), shelfNames.end(), std::back_inserter(folds),
+                   [](const std::string& name) { return library::fold(name); });
     for (size_t i = 0; i < bucketCount; i++) byRank[i] = static_cast<uint8_t>(i);
     std::stable_sort(byRank, byRank + bucketCount, [&folds](const uint8_t a, const uint8_t b) {
       if (folds[a].empty() != folds[b].empty()) return folds[b].empty();
