@@ -28,6 +28,18 @@ void drawButton(const GfxRenderer& r, int x, int y, int w, int h) {
   drawRaised(r, x + 1, y + 1, w - 2, h - 2);
 }
 
+void drawCloseButton(const GfxRenderer& r, int x, int y, int w, int h) {
+  drawButton(r, x, y, w, h);
+  const int cx = x + w / 2 - 1;
+  const int cy = y + h / 2 - 1;
+  for (int d = -4; d <= 4; ++d) {
+    r.drawPixel(cx + d, cy + d);
+    r.drawPixel(cx + d + 1, cy + d);
+    r.drawPixel(cx + d, cy - d);
+    r.drawPixel(cx + d + 1, cy - d);
+  }
+}
+
 void drawArrow(const GfxRenderer& r, int cx, int cy, bool up) {
   for (int i = 0; i < 5; ++i) {
     const int half = up ? i : 4 - i;

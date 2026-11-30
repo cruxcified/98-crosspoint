@@ -1,6 +1,7 @@
 #include "Win98DesktopActivity.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
@@ -8,6 +9,7 @@
 #include <I18n.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -18,6 +20,7 @@
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
 #include "WallpaperPickerActivity.h"
+#include "activities/settings/SettingsSection.h"
 #include "components/Win98Chrome.h"
 #include "components/Win98Wallpaper.h"
 #include "components/icons/blocks.h"
@@ -29,6 +32,7 @@
 #include "components/icons/notepad.h"
 #include "components/icons/transfer.h"
 #include "fontIds.h"
+#include "util/Timezones.h"
 
 namespace {
 
@@ -52,6 +56,31 @@ constexpr int MENU_BANNER_W = 32;
 constexpr int MENU_BORDER = 3;
 
 constexpr unsigned long CLOCK_CHECK_MS = 5000;
+
+#if FREEINK_CAP_TOUCH
+// Date/Time window: calendar on the left, analog clock on the right.
+constexpr int CLOCK_W = 452;
+constexpr int CLOCK_H = 356;
+constexpr int CLOCK_BORDER = 4;
+constexpr int CLOCK_TITLE_H = 30;
+constexpr int CLOCK_PAD = 16;
+constexpr int CLOCK_BUTTON_H = 36;
+constexpr int CAL_CELL_W = 30;
+constexpr int CAL_CELL_H = 26;
+constexpr int CAL_W = 7 * CAL_CELL_W + 4;  // grid plus the 2 px sunken edge
+constexpr int CAL_H = 7 * CAL_CELL_H + 4;  // weekday row plus six weeks
+constexpr int CAL_TOP = 30;                // month label above the grid
+constexpr int FACE_R = 84;
+
+constexpr StrId MONTH_NAMES[12] = {StrId::STR_W98_JANUARY, StrId::STR_W98_FEBRUARY, StrId::STR_W98_MARCH,
+                                   StrId::STR_W98_APRIL,   StrId::STR_W98_MAY,      StrId::STR_W98_JUNE,
+                                   StrId::STR_W98_JULY,    StrId::STR_W98_AUGUST,   StrId::STR_W98_SEPTEMBER,
+                                   StrId::STR_W98_OCTOBER, StrId::STR_W98_NOVEMBER, StrId::STR_W98_DECEMBER};
+constexpr StrId WEEKDAY_INITIALS[7] = {StrId::STR_W98_SUNDAY_SHORT,   StrId::STR_W98_MONDAY_SHORT,
+                                       StrId::STR_W98_TUESDAY_SHORT,  StrId::STR_W98_WEDNESDAY_SHORT,
+                                       StrId::STR_W98_THURSDAY_SHORT, StrId::STR_W98_FRIDAY_SHORT,
+                                       StrId::STR_W98_SATURDAY_SHORT};
+#endif
 
 // VCR OSD Mono pixel font, used only on the desktop (see main.cpp).
 constexpr int DESKTOP_FONT = DESKTOP_FONT_ID;
@@ -115,6 +144,36 @@ void drawLogo(const GfxRenderer& r, const int x, const int y) {
 bool formatClock(char* buf, const size_t size) {
   return halClock.isAvailable() && halClock.formatTime(buf, size, SETTINGS.clockFormat == 1);
 }
+
+#if FREEINK_CAP_TOUCH
+int daysInMonth(const int year, const int month0) {
+  static constexpr int DAYS[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  return month0 == 1 && leap ? 29 : DAYS[month0];
+}
+
+// Filled disc (lineWidth = radius) or ring, from four quarter arcs.
+void drawCircle(const GfxRenderer& r, const int cx, const int cy, const int radius, const int lineWidth,
+                const bool black) {
+  for (const auto [xDir, yDir] : {std::pair{1, 1}, {1, -1}, {-1, 1}, {-1, -1}}) {
+    r.drawArc(radius, cx, cy, xDir, yDir, lineWidth, black);
+  }
+}
+
+// Diamond-shaped clock hand. Degrees run clockwise from 12.
+void drawHand(const GfxRenderer& r, const int cx, const int cy, const float degrees, const int length,
+              const int halfWidth) {
+  const float s = std::sin(degrees * static_cast<float>(DEG_TO_RAD));
+  const float c = std::cos(degrees * static_cast<float>(DEG_TO_RAD));
+  const int tail = halfWidth;
+  const int xs[4] = {cx + static_cast<int>(std::lround(s * length)), cx + static_cast<int>(std::lround(c * halfWidth)),
+                     cx - static_cast<int>(std::lround(s * tail)), cx - static_cast<int>(std::lround(c * halfWidth))};
+  const int ys[4] = {cy - static_cast<int>(std::lround(c * length)), cy + static_cast<int>(std::lround(s * halfWidth)),
+                     cy + static_cast<int>(std::lround(c * tail)), cy - static_cast<int>(std::lround(s * halfWidth))};
+  r.fillPolygon(xs, ys, 4, true);
+}
+
+#endif
 
 }  // namespace
 
@@ -214,7 +273,7 @@ void Win98DesktopActivity::onEnter() {
   }
   selected = initialIndex;
   menuSelected = 0;
-  menuOpen = false;
+  overlay = Overlay::None;
   lastClockCheck = millis();
 
   requestUpdate();
@@ -243,6 +302,32 @@ Win98DesktopActivity::Box Win98DesktopActivity::startMenu() const {
   return {2, taskbarTop() + 2 - h, MENU_W, h};
 }
 
+#if FREEINK_CAP_TOUCH
+// Fixed size, like the icon grid; fits every touch board this fork builds.
+Win98DesktopActivity::Box Win98DesktopActivity::clockWindow() const {
+  return {std::max(0, renderer.getScreenWidth() - 8 - CLOCK_W), std::max(0, taskbarTop() - 4 - CLOCK_H), CLOCK_W,
+          CLOCK_H};
+}
+
+Win98DesktopActivity::Box Win98DesktopActivity::clockCloseButton() const {
+  const Box win = clockWindow();
+  const int barRight = win.x + win.w - CLOCK_BORDER;
+  return {barRight - CLOCK_TITLE_H + 2, win.y + CLOCK_BORDER + 3, CLOCK_TITLE_H - 6, CLOCK_TITLE_H - 7};
+}
+
+Win98DesktopActivity::Box Win98DesktopActivity::clockOkButton() const {
+  const Box win = clockWindow();
+  constexpr int w = 96;
+  return {win.x + win.w - CLOCK_PAD - w, win.y + win.h - CLOCK_BORDER - 12 - CLOCK_BUTTON_H, w, CLOCK_BUTTON_H};
+}
+
+Win98DesktopActivity::Box Win98DesktopActivity::clockAdjustButton() const {
+  const Box ok = clockOkButton();
+  constexpr int w = 128;
+  return {ok.x - 10 - w, ok.y, w, ok.h};
+}
+#endif
+
 Win98DesktopActivity::Box Win98DesktopActivity::menuRow(const int index) const {
   const Box m = startMenu();
   const int x = m.x + MENU_BORDER + MENU_BANNER_W;
@@ -255,11 +340,12 @@ Win98DesktopActivity::Box Win98DesktopActivity::menuRow(const int index) const {
 void Win98DesktopActivity::loop() {
   checkClock();
 
+  const Overlay shown = overlay;
   int tx = 0;
   int ty = 0;
   // Holding the empty desktop opens the wallpaper chooser, like Win98's
   // desktop right-click. A hold on an icon or the taskbar stays a tap.
-  if (canPickWallpaper && !menuOpen && mappedInput.wasScreenLongPress(tx, ty)) {
+  if (canPickWallpaper && shown == Overlay::None && mappedInput.wasScreenLongPress(tx, ty)) {
     if (onDesktopBackground(tx, ty)) {
       haptic_feedback::touchAction();
       activityManager.replaceActivity(std::make_unique<WallpaperPickerActivity>(renderer, mappedInput));
@@ -273,7 +359,16 @@ void Win98DesktopActivity::loop() {
     return;
   }
 
-  if (menuOpen) {
+  if (shown == Overlay::DateTime) {
+    if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      overlay = Overlay::None;
+      requestUpdate();
+    }
+    return;
+  }
+
+  if (shown == Overlay::StartMenu) {
     const int count = static_cast<int>(menuItems.size());
     buttonNavigator.onNext([this, count] {
       menuSelected = ButtonNavigator::nextIndex(menuSelected, count);
@@ -284,10 +379,10 @@ void Win98DesktopActivity::loop() {
       requestUpdate();
     });
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-      menuOpen = false;
+      overlay = Overlay::None;
       activate(menuItems[menuSelected].action);
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      menuOpen = false;
+      overlay = Overlay::None;
       requestUpdate();
     }
     return;
@@ -298,7 +393,7 @@ void Win98DesktopActivity::loop() {
     // No icons: Confirm opens the Start menu.
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       menuSelected = 0;
-      menuOpen = true;
+      overlay = Overlay::StartMenu;
       requestUpdate();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back) && bookCount > 0) {
       activate(Action::Resume);
@@ -330,8 +425,15 @@ bool Win98DesktopActivity::onDesktopBackground(const int x, const int y) const {
 }
 
 void Win98DesktopActivity::handleTap(const int x, const int y) {
-  if (menuOpen) {
-    menuOpen = false;
+#if FREEINK_CAP_TOUCH
+  if (overlay == Overlay::DateTime) {
+    handleClockTap(x, y);
+    return;
+  }
+#endif
+
+  if (overlay == Overlay::StartMenu) {
+    overlay = Overlay::None;
     for (int i = 0; i < static_cast<int>(menuItems.size()); ++i) {
       if (menuRow(i).contains(x, y)) {
         haptic_feedback::touchAction();
@@ -347,10 +449,21 @@ void Win98DesktopActivity::handleTap(const int x, const int y) {
   if (startButton().contains(x, y)) {
     haptic_feedback::touchAction();
     menuSelected = 0;
-    menuOpen = true;
+    overlay = Overlay::StartMenu;
     requestUpdate();
     return;
   }
+
+#if FREEINK_CAP_TOUCH
+  // The right half of the taskbar is the tray: tapping it opens Date/Time,
+  // like double-clicking the Win98 clock. A wide target suits a finger.
+  if (y >= taskbarTop() && x >= renderer.getScreenWidth() / 2 && halClock.isAvailable()) {
+    haptic_feedback::touchAction();
+    overlay = Overlay::DateTime;
+    requestUpdate();
+    return;
+  }
+#endif
 
   for (int i = 0; i < visibleIconCount(); ++i) {
     if (iconCell(i).contains(x, y)) {
@@ -361,6 +474,25 @@ void Win98DesktopActivity::handleTap(const int x, const int y) {
     }
   }
 }
+
+#if FREEINK_CAP_TOUCH
+void Win98DesktopActivity::handleClockTap(const int x, const int y) {
+  if (clockAdjustButton().contains(x, y)) {
+    haptic_feedback::touchAction();
+    overlay = Overlay::None;
+    // Clock settings live under System.
+    activityManager.goToSettings(SettingsSection::General);
+    return;
+  }
+  // OK, [x], or any tap outside the window closes it; taps inside do nothing.
+  const bool button = clockOkButton().contains(x, y) || clockCloseButton().contains(x, y);
+  if (button || !clockWindow().contains(x, y)) {
+    if (button) haptic_feedback::touchAction();
+    overlay = Overlay::None;
+    requestUpdate();
+  }
+}
+#endif
 
 void Win98DesktopActivity::activate(const Action action, const int book) {
   switch (action) {
@@ -411,7 +543,8 @@ void Win98DesktopActivity::checkClock() {
 }
 
 void Win98DesktopActivity::render(RenderLock&&) {
-  const bool open = menuOpen;
+  const Overlay shown = overlay;
+  const bool open = shown == Overlay::StartMenu;
   renderer.clearScreen();
   // A wallpaper that fails to draw falls back to the grey desktop for good.
   if (hasWallpaper) hasWallpaper = win98::drawWallpaper(renderer, SETTINGS.desktopWallpaper, wallpaperKey);
@@ -419,6 +552,9 @@ void Win98DesktopActivity::render(RenderLock&&) {
   drawDesktop(open ? -1 : selected.load());
   drawTaskbar(open);
   if (open) drawStartMenu(menuSelected);
+#if FREEINK_CAP_TOUCH
+  if (shown == Overlay::DateTime) drawClockWindow();
+#endif
   renderer.displayBuffer(cleanInitialRefresh && !firstRenderDone ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   firstRenderDone = true;
 }
@@ -529,3 +665,128 @@ void Win98DesktopActivity::drawStartMenu(const int selectedIndex) const {
     renderer.drawText(font, textX, row.y + (row.h - lineH) / 2, label.c_str(), !sel);
   }
 }
+
+#if FREEINK_CAP_TOUCH
+void Win98DesktopActivity::drawClockWindow() const {
+  const Box win = clockWindow();
+  renderer.fillRectDither(win.x, win.y, win.w, win.h, Color::LightGray);
+  renderer.drawRect(win.x, win.y, win.w, win.h, true);
+  win98::drawRaised(renderer, win.x + 1, win.y + 1, win.w - 2, win.h - 2);
+
+  // Title bar: solid black stands in for Win98's navy, as in Notepad.
+  const int barX = win.x + CLOCK_BORDER;
+  const int barY = win.y + CLOCK_BORDER;
+  renderer.fillRect(barX, barY, win.w - 2 * CLOCK_BORDER, CLOCK_TITLE_H, true);
+  const int titleH = renderer.getLineHeight(UI_12_FONT_ID);
+  renderer.drawText(UI_12_FONT_ID, barX + 6, barY + (CLOCK_TITLE_H - titleH) / 2, tr(STR_W98_DATE_TIME), false,
+                    EpdFontFamily::BOLD);
+  const Box close = clockCloseButton();
+  win98::drawCloseButton(renderer, close.x, close.y, close.w, close.h);
+
+  const Box ok = clockOkButton();
+  const Box adjust = clockAdjustButton();
+  const int buttonTextH = renderer.getLineHeight(UI_12_FONT_ID);
+  for (const auto& [box, label] : {std::pair{ok, tr(STR_OK_BUTTON)}, {adjust, tr(STR_W98_CLOCK_ADJUST)}}) {
+    win98::drawButton(renderer, box.x, box.y, box.w, box.h);
+    const int tw = renderer.getTextWidth(UI_12_FONT_ID, label);
+    renderer.drawText(UI_12_FONT_ID, box.x + (box.w - tw) / 2, box.y + (box.h - buttonTextH) / 2, label, true);
+  }
+
+  const int bodyX = win.x + CLOCK_PAD;
+  const int bodyY = barY + CLOCK_TITLE_H + 12;
+  const int bodyW = win.w - 2 * CLOCK_PAD;
+  const int smallH = renderer.getLineHeight(UI_10_FONT_ID);
+
+  struct tm now = {};
+  if (!halClock.localTime(now)) {
+    // The RTC lost power or was never set: say how to set it.
+    renderer.fillRect(bodyX, bodyY, bodyW, ok.y - 12 - bodyY, false);
+    win98::drawSunken(renderer, bodyX, bodyY, bodyW, ok.y - 12 - bodyY);
+    int ty = bodyY + 24;
+    renderer.drawText(UI_12_FONT_ID, bodyX + 16, ty, tr(STR_W98_CLOCK_NOT_SET), true, EpdFontFamily::BOLD);
+    ty += renderer.getLineHeight(UI_12_FONT_ID) + 12;
+    for (const std::string& line : renderer.wrappedText(UI_10_FONT_ID, tr(STR_W98_CLOCK_SET_HINT), bodyW - 32, 4)) {
+      renderer.drawText(UI_10_FONT_ID, bodyX + 16, ty, line.c_str(), true);
+      ty += smallH + 4;
+    }
+    return;
+  }
+
+  // Calendar: "Month Year", weekday initials, then the month's days with
+  // today in a black box.
+  char monthLabel[32];
+  snprintf(monthLabel, sizeof(monthLabel), "%s %d", I18N.get(MONTH_NAMES[now.tm_mon]), now.tm_year + 1900);
+  renderer.drawText(UI_12_FONT_ID, bodyX, bodyY, monthLabel, true, EpdFontFamily::BOLD);
+  const int calY = bodyY + CAL_TOP;
+  renderer.fillRect(bodyX, calY, CAL_W, CAL_H, false);
+  win98::drawSunken(renderer, bodyX, calY, CAL_W, CAL_H);
+  const int gridX = bodyX + 2;
+  const int gridY = calY + 2;
+  const int dayH = renderer.getLineHeight(SMALL_FONT_ID);
+  const auto drawCell = [&](const int col, const int row, const char* text, const bool inverted) {
+    const int cx = gridX + col * CAL_CELL_W;
+    const int cy = gridY + row * CAL_CELL_H;
+    if (inverted) renderer.fillRect(cx + 1, cy + 1, CAL_CELL_W - 2, CAL_CELL_H - 2, true);
+    const int tw = renderer.getTextWidth(SMALL_FONT_ID, text);
+    renderer.drawText(SMALL_FONT_ID, cx + (CAL_CELL_W - tw) / 2, cy + (CAL_CELL_H - dayH) / 2, text, !inverted);
+  };
+  for (int d = 0; d < 7; ++d) drawCell(d, 0, I18N.get(WEEKDAY_INITIALS[d]), false);
+  renderer.drawLine(gridX + 2, gridY + CAL_CELL_H - 1, gridX + 7 * CAL_CELL_W - 3, gridY + CAL_CELL_H - 1, true);
+  // Weekday of the 1st; tm_wday is 0 = Sunday.
+  const int firstCol = ((now.tm_wday - (now.tm_mday - 1)) % 7 + 7) % 7;
+  const int days = daysInMonth(now.tm_year + 1900, now.tm_mon);
+  for (int day = 1; day <= days; ++day) {
+    const int cell = firstCol + day - 1;
+    char num[3];
+    snprintf(num, sizeof(num), "%d", day);
+    drawCell(cell % 7, 1 + cell / 7, num, day == now.tm_mday);
+  }
+
+  // Analog clock. No second hand: e-ink redraws once a minute.
+  const int rightX = bodyX + CAL_W + CLOCK_PAD;
+  const int rightW = bodyX + bodyW - rightX;
+  const int cx = rightX + rightW / 2;
+  const int cy = bodyY + FACE_R;
+  drawCircle(renderer, cx, cy, FACE_R, FACE_R, false);
+  drawCircle(renderer, cx, cy, FACE_R, 2, true);
+  for (int i = 0; i < 60; ++i) {
+    const float a = static_cast<float>(i * 6) * static_cast<float>(DEG_TO_RAD);
+    const int tx = cx + static_cast<int>(std::lround(std::sin(a) * (FACE_R - 12)));
+    const int ty = cy - static_cast<int>(std::lround(std::cos(a) * (FACE_R - 12)));
+    const int size = i % 15 == 0 ? 7 : i % 5 == 0 ? 5 : 2;
+    renderer.fillRect(tx - size / 2, ty - size / 2, size, size, true);
+  }
+  const float minuteDeg = static_cast<float>(now.tm_min * 6);
+  const float hourDeg = static_cast<float>((now.tm_hour % 12) * 30) + static_cast<float>(now.tm_min) * 0.5f;
+  drawHand(renderer, cx, cy, hourDeg, FACE_R - 40, 6);
+  drawHand(renderer, cx, cy, minuteDeg, FACE_R - 18, 5);
+  renderer.fillRect(cx - 3, cy - 3, 7, 7, true);
+
+  // Digital time under the face, in a sunken box like the Win98 time field.
+  // drawTaskbar() just stored it, so both read the same instant.
+  const char* timeText = shownClock;
+  const int timeW = 150;
+  const int timeH = 32;
+  const int timeX = cx - timeW / 2;
+  const int timeY = cy + FACE_R + 8;
+  renderer.fillRect(timeX, timeY, timeW, timeH, false);
+  win98::drawSunken(renderer, timeX, timeY, timeW, timeH);
+  const int timeTextW = renderer.getTextWidth(UI_12_FONT_ID, timeText);
+  renderer.drawText(UI_12_FONT_ID, cx - timeTextW / 2, timeY + (timeH - buttonTextH) / 2, timeText, true);
+
+  // Time zone line, as in Win98's "(GMT-08:00) Pacific Time". Fixed-offset
+  // zones are named "UTC..." already, so they skip the prefix.
+  const uint8_t zone = timezones::activeIndex();
+  const char* zoneName = timezones::table()[zone].name;
+  char offset[16];
+  timezones::formatOffset(zone, offset, sizeof(offset));
+  char zoneLine[96];
+  if (strncmp(zoneName, "UTC", 3) == 0) {
+    snprintf(zoneLine, sizeof(zoneLine), "%s", zoneName);
+  } else {
+    snprintf(zoneLine, sizeof(zoneLine), "(%s) %s", offset, zoneName);
+  }
+  const std::string zoneText = renderer.truncatedText(UI_10_FONT_ID, zoneLine, bodyW);
+  renderer.drawText(UI_10_FONT_ID, bodyX, calY + CAL_H + 12, zoneText.c_str(), true);
+}
+#endif
