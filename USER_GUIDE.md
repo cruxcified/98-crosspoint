@@ -130,6 +130,8 @@ The desktop and Start menu use the VCR OSD Mono pixel font. Characters it does n
 
 Tap **Start** on the taskbar to open the same list as a menu (without the book), followed by **Shut Down**, which puts the device to sleep the same way the Power button does. Tap an item to open it; tap anywhere else, or press **Back**, to close the menu. The taskbar also shows the battery level and, when the clock is set, the time.
 
+Tap the right half of the taskbar, where the battery and time are, to open **Date/Time Properties**: a calendar of this month with today marked, a clock face, and your time zone. The clock face has no second hand; it moves once a minute, when the taskbar time changes. Tap **OK**, the **x**, or outside the window, or press **Back**, to close it. **Adjust...** opens **Settings → System**, where **Clock** has **Time Zone**, **Daylight Saving**, **Clock Format** (12- or 24-hour) and **Sync Clock Now**. If the clock is not set, the window says so instead; use **Sync Clock Now** (it needs Wi-Fi) to set it. This needs a touch screen and a clock chip, as on the X4 Pro.
+
 ### 3.2 Reading Mode
 
 See [Reading Mode](#4-reading-mode) below for more information.
