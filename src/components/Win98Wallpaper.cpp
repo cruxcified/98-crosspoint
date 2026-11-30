@@ -31,6 +31,56 @@ struct Cache {
 };
 Cache cache;
 
+// The finished frame on the card, so a wake (a full restart, which empties
+// PSRAM) copies 48 KB instead of reading and dithering the BMP again.
+// Layout: magic, key length, key, frame size, frame.
+// Changing a /sleep file deletes it (forgetSavedWallpaper), since file
+// dates are not reliable keys. Change the magic when the dither output changes.
+constexpr char SAVED_FRAME_FILE[] = "/.crosspoint/wallpaper_frame.bin";
+constexpr uint32_t SAVED_FRAME_MAGIC = 0x57393857;  // "W98W"
+// The key is the wallpaper path (at most 95 bytes) plus size, date and screen size.
+constexpr uint32_t MAX_KEY_LENGTH = 160;
+
+bool loadSavedFrame(const GfxRenderer& r, const std::string& key) {
+  if (key.size() > MAX_KEY_LENGTH) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("W98", SAVED_FRAME_FILE, file)) return false;
+  const auto readExact = [&file](void* buf, const size_t count) {
+    return file.read(buf, count) == static_cast<int>(count);
+  };
+  uint32_t magic = 0;
+  uint32_t keyLength = 0;
+  char savedKey[MAX_KEY_LENGTH];
+  uint32_t frameSize = 0;
+  const size_t size = r.getBufferSize();
+  if (!readExact(&magic, sizeof(magic)) || magic != SAVED_FRAME_MAGIC || !readExact(&keyLength, sizeof(keyLength)) ||
+      keyLength != key.size() || !readExact(savedKey, keyLength) ||
+      key.compare(0, keyLength, savedKey, keyLength) != 0 || !readExact(&frameSize, sizeof(frameSize)) ||
+      frameSize != size) {
+    return false;
+  }
+  // A short read leaves a partial frame; drawWallpaper then clears it and dithers the BMP.
+  return readExact(r.getFrameBuffer(), size);
+}
+
+void saveFrame(const GfxRenderer& r, const std::string& key) {
+  if (key.size() > MAX_KEY_LENGTH) return;
+  HalFile file;
+  if (!Storage.openFileForWrite("W98", SAVED_FRAME_FILE, file)) return;
+  const uint32_t keyLength = key.size();
+  const uint32_t frameSize = r.getBufferSize();
+  bool ok = file.write(&SAVED_FRAME_MAGIC, sizeof(SAVED_FRAME_MAGIC)) == sizeof(SAVED_FRAME_MAGIC) &&
+            file.write(&keyLength, sizeof(keyLength)) == sizeof(keyLength) &&
+            file.write(key.data(), keyLength) == keyLength &&
+            file.write(&frameSize, sizeof(frameSize)) == sizeof(frameSize) &&
+            file.write(r.getFrameBuffer(), frameSize) == frameSize;
+  file.close();
+  if (!ok) {
+    LOG_ERR("W98", "Cannot save wallpaper frame");
+    Storage.remove(SAVED_FRAME_FILE);
+  }
+}
+
 void keepFrame(const GfxRenderer& r, const std::string& key) {
   const size_t size = r.getBufferSize();
   if (!cache.frame || cache.size != size) {
@@ -124,6 +174,10 @@ bool drawWallpaper(const GfxRenderer& r, const char* path, const std::string& ke
     memcpy(r.getFrameBuffer(), cache.frame.get(), cache.size);
     return true;
   }
+  if (loadSavedFrame(r, key)) {
+    keepFrame(r, key);
+    return true;
+  }
 
   HalFile file;
   bool ok = Storage.openFileForRead("W98", path, file);
@@ -137,7 +191,12 @@ bool drawWallpaper(const GfxRenderer& r, const char* path, const std::string& ke
     return false;
   }
   keepFrame(r, key);
+  saveFrame(r, key);
   return true;
+}
+
+void forgetSavedWallpaper() {
+  if (Storage.exists(SAVED_FRAME_FILE)) Storage.remove(SAVED_FRAME_FILE);
 }
 
 void releaseWallpaper() {
