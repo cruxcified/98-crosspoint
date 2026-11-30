@@ -7,6 +7,7 @@
 #include <Xtc.h>
 #include <strings.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <functional>
@@ -48,7 +49,8 @@ const char* skipExtraLeadingSlashes(const char* path) {
 std::string sleepImageCachePrefix(const std::string& path) {
   // FAT names are case-insensitive, so "/Sleep/A.bmp" and "/sleep/a.bmp" share a prefix.
   std::string key = skipExtraLeadingSlashes(path.c_str());
-  for (char& c : key) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  std::transform(key.begin(), key.end(), key.begin(),
+                 [](const unsigned char c) { return static_cast<char>(tolower(c)); });
   return "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + "_";
 }
 
