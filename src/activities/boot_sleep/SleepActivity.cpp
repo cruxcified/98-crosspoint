@@ -31,6 +31,7 @@
 #include "fontIds.h"
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
+#include "util/BookCacheUtils.h"
 
 namespace {
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
@@ -674,6 +675,46 @@ bool drawSleepPopupPreservingFrame(GfxRenderer& renderer) {
   return true;
 }
 
+// Screen-sized BMPs in the panel's gray levels draw as they are; others are cached.
+bool isScreenReadySleepBmp(const Bitmap& source, const GfxRenderer& renderer) {
+  return source.getWidth() == renderer.getScreenWidth() && source.getHeight() == renderer.getScreenHeight() &&
+         source.hasNativePalette();
+}
+
+std::string sleepBmpCachePath(const std::string& path, HalFile& file, const Bitmap& source,
+                              const GfxRenderer& renderer) {
+  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
+  const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
+                          '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
+                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") +
+                          (useOriginalCoverThresholds(renderer) ? "|t" : "") + (source.hasNativePalette() ? "|n" : "");
+  return sleepImageCachePrefix(path) + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
+}
+
+// Copies made before per-image names used "sleep_<key hash>.bmp". Renaming one
+// avoids converting every image again after an update.
+bool adoptOldSleepBmpCache(const std::string& cachePath) {
+  const std::string oldPath = "/.crosspoint/sleep_" + cachePath.substr(cachePath.rfind('_') + 1);
+  return Storage.exists(oldPath.c_str()) && Storage.rename(oldPath.c_str(), cachePath.c_str());
+}
+
+// Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
+bool buildSleepBmpCache(const std::string& path, HalFile& file, const std::string& cachePath,
+                        const GfxRenderer& renderer) {
+  // Copies for other settings or an older version of this file are never read again.
+  removeSleepImageCaches(path, false);
+  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
+  const std::string tmpPath = cachePath + ".tmp";
+  HalFile out;
+  bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
+            BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, useOriginalCoverThresholds(renderer));
+  if (out.isOpen()) ok = out.close() && ok;
+  ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
+  if (!ok) Storage.remove(tmpPath.c_str());
+  return ok;
+}
+
 void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   if (auto* fcm = renderer.getFontCacheManager()) {
     LOG_DBG("SLP", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
@@ -728,15 +769,7 @@ void SleepActivity::onEnter() {
     return renderTransparentCustomSleepScreen();
   }
 
-  // Show popup with reader orientation only when going to sleep from reader
-  if (APP_STATE.lastSleepFromReader) {
-    ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
-    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
-  } else {
-    GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
-  }
-
+  // No "Going to sleep" popup here: this clean would erase it at once.
   // Every mode below replaces the whole screen. One clean straight to the new
   // image leaves the old screen visible, so clean to white first (BLANK is that clean).
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::BLANK) {
@@ -769,30 +802,14 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   if (source.parseHeaders() != BmpReaderError::Ok) return false;
   LOG_DBG("SLP", "Loading: %s", path.c_str());
 
-  const bool thresholds = useOriginalCoverThresholds(renderer);
-  const bool screenReady = source.getWidth() == renderer.getScreenWidth() &&
-                           source.getHeight() == renderer.getScreenHeight() && source.hasNativePalette();
-  if (screenReady) {
+  if (isScreenReadySleepBmp(source, renderer)) {
     renderBitmapSleepScreen(source);
     return true;
   }
 
-  // Like book covers: scale and dither once into a cached screen-sized BMP, then draw it without dithering.
-  const bool crop = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
-  // Same-sized BMPs share a byte count, so the key includes mtime; |n avoids reusing old dithered caches.
-  const std::string key = path + '|' + std::to_string(file.size()) + '|' + std::to_string(file.modificationTime()) +
-                          '|' + std::to_string(renderer.getScreenWidth()) + 'x' +
-                          std::to_string(renderer.getScreenHeight()) + (crop ? "|c" : "|f") + (thresholds ? "|t" : "") +
-                          (source.hasNativePalette() ? "|n" : "");
-  const std::string cachePath = "/.crosspoint/sleep_" + std::to_string(std::hash<std::string>{}(key)) + ".bmp";
-  if (!Storage.exists(cachePath.c_str())) {
-    const std::string tmpPath = cachePath + ".tmp";
-    HalFile out;
-    bool ok = Storage.openFileForWrite("SLP", tmpPath, out) &&
-              BmpToBmpConverter::bmpFileToBmpStream(file, out, crop, thresholds);
-    if (out.isOpen()) ok = out.close() && ok;
-    ok = ok && Storage.rename(tmpPath.c_str(), cachePath.c_str());
-    if (!ok) Storage.remove(tmpPath.c_str());
+  const std::string cachePath = sleepBmpCachePath(path, file, source, renderer);
+  if (!Storage.exists(cachePath.c_str()) && !adoptOldSleepBmpCache(cachePath)) {
+    buildSleepBmpCache(path, file, cachePath, renderer);
   }
   HalFile cached;
   if (Storage.openFileForRead("SLP", cachePath, cached)) {
@@ -806,7 +823,7 @@ bool SleepActivity::renderCustomSleepBmp(const std::string& path) const {
   }
   LOG_ERR("SLP", "Sleep image conversion failed; drawing %s directly", path.c_str());
 
-  Bitmap bitmap(file, true, thresholds);
+  Bitmap bitmap(file, true, useOriginalCoverThresholds(renderer));
   if (bitmap.parseHeaders() != BmpReaderError::Ok) return false;
   renderBitmapSleepScreen(bitmap);
   return true;
@@ -818,10 +835,7 @@ void SleepActivity::renderCustomSleepScreen() const {
 
   std::string selectedPath;
   selectRandomSleepFile("/.sleep", "/sleep", SleepRecentKind::Standard, selectedPath);
-  if (!selectedPath.empty()) {
-    delay(100);
-    if (renderCustomSleepBmp(selectedPath)) return;
-  }
+  if (!selectedPath.empty() && renderCustomSleepBmp(selectedPath)) return;
 
   renderDefaultSleepScreen();
 }
