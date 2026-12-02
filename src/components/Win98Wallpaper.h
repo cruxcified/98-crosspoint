@@ -26,13 +26,17 @@ bool wallpaperSupported();
 std::string wallpaperKey(const GfxRenderer& r, const char* path);
 
 // Draws the wallpaper over the whole screen as a black-and-white dither,
-// scaled to cover the screen. The first call for a key reads and dithers the
-// BMP and keeps the frame in PSRAM; later calls only copy it. Returns false if
-// it cannot be drawn.
+// scaled to cover the screen. The first call for a key loads the frame saved
+// on the card, or reads and dithers the BMP and saves the frame there. The
+// frame is kept in PSRAM; later calls only copy it. Returns false if it cannot
+// be drawn.
 bool drawWallpaper(const GfxRenderer& r, const char* path, const std::string& key);
 
 // Frees the cached frame (no wallpaper set).
 void releaseWallpaper();
+
+// Deletes the frame saved on the card. Call when a file in WALLPAPER_DIR changes.
+void forgetSavedWallpaper();
 
 // Dithers the BMP at `path` like the wallpaper, scaled to cover a w x h box,
 // into `bits` (1 = black, MSB first, (w + 7) / 8 bytes per row). Reads only
