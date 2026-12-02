@@ -4,6 +4,7 @@
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
+#include <GoogleBooksJsonParser.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -32,9 +34,17 @@ namespace fui = freeink::ui;
 namespace {
 constexpr char CACHE_DIR[] = "/.crosspoint";
 constexpr char PICKER_DIR[] = "/.crosspoint/cover_picker";
-// Three search hits are enough: the first is the book, its editions add the
-// variety, and the others cover a first hit without covers.
-constexpr char SEARCH_URL[] = "https://openlibrary.org/search.json?fields=key,cover_i&limit=3";
+// Three search hits are enough: the first is the book, its work's covers add
+// the variety, and the others cover a first hit without covers. "editions"
+// adds each hit's best edition in the "lang" language: its cover is often
+// the English one when the work's own cover is not.
+constexpr char OPEN_LIBRARY_SEARCH_URL[] =
+    "https://openlibrary.org/search.json?fields=key,cover_i,editions,editions.cover_i&lang=en&limit=3";
+// Keyless; "fields" keeps the answer to the thumbnail links. English editions
+// only, since the grid has room for few covers.
+constexpr char GOOGLE_BOOKS_SEARCH_URL[] =
+    "https://www.googleapis.com/books/v1/volumes?printType=books&langRestrict=en&maxResults=10"
+    "&fields=items(volumeInfo/imageLinks/thumbnail)&q=";
 constexpr int GRID_GAP = 12;
 constexpr int RING_GAP = 3;
 constexpr int RING_WIDTH = 3;
@@ -50,13 +60,25 @@ constexpr const char* LINK_ART[] = {
     R"(+-------+             +-------+)",
 };
 
-// The grid shows "M" covers (~180 px wide); the chosen one is saved from "L"
-// (~500 px), falling back to "M".
-std::string coverUrl(const uint32_t id, const char size) {
-  return "https://covers.openlibrary.org/b/id/" + std::to_string(id) + "-" + size + ".jpg";
+std::string mediumPath(const int index) { return std::string(PICKER_DIR) + "/" + std::to_string(index) + ".jpg"; }
+
+void appendText(char* buf, const size_t size, const char* text) {
+  const size_t used = strlen(buf);
+  if (used + 1 < size) snprintf(buf + used, size - used, "%s", text);
 }
 
-std::string mediumPath(const int index) { return std::string(PICKER_DIR) + "/" + std::to_string(index) + ".jpg"; }
+// Appends "step: HTTP 503", "step: no answer" or "step" (httpStatus -1).
+void appendStep(char* buf, const size_t size, const char* step, const int httpStatus) {
+  const size_t used = strlen(buf);
+  if (used + 1 >= size) return;
+  if (httpStatus > 0) {
+    snprintf(buf + used, size - used, "%s: HTTP %d", step, httpStatus);
+  } else if (httpStatus == 0) {
+    snprintf(buf + used, size - used, "%s: no answer", step);
+  } else {
+    snprintf(buf + used, size - used, "%s", step);
+  }
+}
 }  // namespace
 
 CoverPickerActivity::CoverPickerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string bookPath,
@@ -172,17 +194,19 @@ void CoverPickerActivity::showMessage(const char* message) {
   requestUpdate();
 }
 
-void CoverPickerActivity::showFailure(const char* step, const int httpStatus) {
+void CoverPickerActivity::showFailure(const char* step, const int httpStatus, const char* step2,
+                                      const int httpStatus2) {
   LOG_ERR("COV", "Failed at %s (HTTP %d)", step, httpStatus);
   {
     RenderLock lock(*this);
-    if (httpStatus > 0) {
-      snprintf(statusBuf, sizeof(statusBuf), "%s (%s: HTTP %d)", tr(STR_COVER_FAILED), step, httpStatus);
-    } else if (httpStatus == 0) {
-      snprintf(statusBuf, sizeof(statusBuf), "%s (%s: no answer)", tr(STR_COVER_FAILED), step);
-    } else {
-      snprintf(statusBuf, sizeof(statusBuf), "%s (%s)", tr(STR_COVER_FAILED), step);
+    snprintf(statusBuf, sizeof(statusBuf), "%s (", tr(STR_COVER_FAILED));
+    appendStep(statusBuf, sizeof(statusBuf), step, httpStatus);
+    if (step2) {
+      LOG_ERR("COV", "Also failed at %s (HTTP %d)", step2, httpStatus2);
+      appendText(statusBuf, sizeof(statusBuf), ", ");
+      appendStep(statusBuf, sizeof(statusBuf), step2, httpStatus2);
     }
+    appendText(statusBuf, sizeof(statusBuf), ")");
     state = State::Message;
     status = statusBuf;
   }
@@ -204,14 +228,34 @@ void CoverPickerActivity::onWifiConnected() {
   }
 }
 
-bool CoverPickerActivity::search(const std::string& bookTitle, const std::string& bookAuthor) {
+std::string CoverPickerActivity::coverUrl(const Candidate& candidate, const bool large) {
+  if (candidate.source == Source::GoogleBooks) {
+    // zoom=1 is the ~128 px thumbnail; fife asks for a wider copy, which
+    // Google has for publisher-supplied covers (else a PNG placeholder, which
+    // fails the JPEG decode so the thumbnail is kept).
+    return std::string("https://books.google.com/books/content?id=") + candidate.id +
+           "&printsec=frontcover&img=1&zoom=1" + (large ? "&fife=w600" : "") + "&source=gbs_api";
+  }
+  return std::string("https://covers.openlibrary.org/b/id/") + candidate.id + (large ? "-L.jpg" : "-M.jpg");
+}
+
+void CoverPickerActivity::addCandidate(const Source source, const char* id) {
+  if (candidateCount >= MAX_POOL || id[0] == '\0' || strlen(id) >= MAX_ID) return;
+  Candidate& candidate = candidates[candidateCount++];
+  candidate.source = source;
+  strcpy(candidate.id, id);
+}
+
+bool CoverPickerActivity::searchOpenLibrary(const std::string& bookTitle, const std::string& bookAuthor, uint32_t* ids,
+                                            size_t& topCount, size_t& searchCount, size_t& total) {
   // ~2.2 KB (mostly the JSON token buffer), freed when the search ends.
-  searchFailStep = nullptr;
-  searchFailStatus = 0;
+  openLibraryFailStep = nullptr;
+  openLibraryFailStatus = 0;
+  topCount = searchCount = total = 0;
   auto parser = makeUniqueNoThrow<OpenLibraryJsonParser>();
   if (!parser) {
-    searchFailStep = "memory";
-    searchFailStatus = -1;
+    openLibraryFailStep = "memory";
+    openLibraryFailStatus = -1;
     return false;
   }
   auto fetch = [&parser](const std::string& url) {
@@ -224,7 +268,7 @@ bool CoverPickerActivity::search(const std::string& bookTitle, const std::string
     return ok;
   };
 
-  std::string url = std::string(SEARCH_URL) + "&title=" + pluginhttp::urlEncodeQuery(bookTitle);
+  std::string url = std::string(OPEN_LIBRARY_SEARCH_URL) + "&title=" + pluginhttp::urlEncodeQuery(bookTitle);
   if (!bookAuthor.empty()) url += "&author=" + pluginhttp::urlEncodeQuery(bookAuthor);
   bool ok = fetch(url);
   // Open Library is often slow or busy (no answer, 429, 5xx); one retry.
@@ -234,27 +278,84 @@ bool CoverPickerActivity::search(const std::string& bookTitle, const std::string
     ok = fetch(url);
   }
   if (!ok) {
-    searchFailStep = parser->hasError() ? "search reply" : "search";
-    searchFailStatus = HttpDownloader::lastStatus();
+    openLibraryFailStep = parser->hasError() ? "Open Library reply" : "Open Library";
+    openLibraryFailStatus = HttpDownloader::lastStatus();
     return false;
   }
-  const size_t searchCount = parser->coverCount();
-  // Other editions of the top hit. Without them the search covers still count.
-  if (parser->workKey()[0] != '\0') {
-    fetch(std::string("https://openlibrary.org") + parser->workKey() + "/editions.json?limit=50");
-  }
+  topCount = parser->firstHitCoverCount();
+  searchCount = parser->coverCount();
+  // The work's other covers. Without them the search covers still count.
+  if (parser->workKey()[0] != '\0') fetch(std::string("https://openlibrary.org") + parser->workKey() + ".json");
+  total = parser->coverCount();
+  for (size_t i = 0; i < total; i++) ids[i] = parser->coverAt(i);
+  return true;
+}
 
-  // The top hit's cover first, then its editions, then the other hits.
-  const size_t total = parser->coverCount();
+bool CoverPickerActivity::searchGoogleBooks(const std::string& bookTitle, const std::string& bookAuthor,
+                                            char (*ids)[MAX_ID], size_t& count) {
+  static_assert(MAX_ID >= GoogleBooksJsonParser::MAX_ID, "Candidate ids must fit Google volume ids");
+  // ~2.2 KB like the Open Library parser; freed when the search ends.
+  googleFailStep = nullptr;
+  googleFailStatus = 0;
+  count = 0;
+  auto parser = makeUniqueNoThrow<GoogleBooksJsonParser>();
+  if (!parser) {
+    googleFailStep = "memory";
+    googleFailStatus = -1;
+    return false;
+  }
+  // Plain words rank better than intitle:/inauthor: when the book's metadata
+  // adds a subtitle or writes the author as "Last, First".
+  std::string query = bookTitle;
+  if (!bookAuthor.empty()) query += " " + bookAuthor;
+  const std::string url = std::string(GOOGLE_BOOKS_SEARCH_URL) + pluginhttp::urlEncodeQuery(query);
+  parser->beginResponse();
+  const bool ok = HttpDownloader::fetchUrl(url, [&parser](const uint8_t* data, const size_t len) {
+    parser->feed(reinterpret_cast<const char*>(data), len);
+    return !parser->hasError();
+  });
+  if (!ok) {
+    LOG_ERR("COV", "Request failed (HTTP %d): %s", HttpDownloader::lastStatus(), url.c_str());
+    googleFailStep = parser->hasError() ? "Google Books reply" : "Google Books";
+    googleFailStatus = HttpDownloader::lastStatus();
+    return false;
+  }
+  count = parser->volumeCount();
+  for (size_t i = 0; i < count; i++) strcpy(ids[i], parser->volumeAt(i));
+  return true;
+}
+
+bool CoverPickerActivity::search(const std::string& bookTitle, const std::string& bookAuthor, const bool tryOpenLibrary,
+                                 const bool tryGoogle) {
   candidateCount = 0;
-  auto take = [this, &parser](const size_t i) {
-    if (candidateCount < MAX_CANDIDATES) candidates[candidateCount++] = parser->coverAt(i);
+  uint32_t openLibraryIds[OpenLibraryJsonParser::MAX_COVERS];
+  size_t topCount = 0;
+  size_t searchCount = 0;
+  size_t openLibraryCount = 0;
+  const bool openLibraryOk = tryOpenLibrary && searchOpenLibrary(bookTitle, bookAuthor, openLibraryIds, topCount,
+                                                                 searchCount, openLibraryCount);
+  char googleIds[GoogleBooksJsonParser::MAX_VOLUMES][MAX_ID];
+  size_t googleCount = 0;
+  const bool googleOk = tryGoogle && searchGoogleBooks(bookTitle, bookAuthor, googleIds, googleCount);
+  if (!openLibraryOk && !googleOk) return false;
+
+  char number[12];
+  auto takeOpenLibrary = [&](const size_t i) {
+    snprintf(number, sizeof(number), "%u", static_cast<unsigned>(openLibraryIds[i]));
+    addCandidate(Source::OpenLibrary, number);
   };
-  if (searchCount > 0) take(0);
-  for (size_t i = searchCount; i < total; i++) take(i);
-  for (size_t i = 1; i < searchCount; i++) take(i);
-  LOG_DBG("COV", "Found %d covers (%u from search) for \"%s\"", candidateCount, static_cast<unsigned>(searchCount),
-          bookTitle.c_str());
+  // The top hit's covers (its own, its English edition's) first; then Google
+  // Books and the work's other covers in turn; then the other hits.
+  for (size_t i = 0; i < topCount; i++) takeOpenLibrary(i);
+  size_t google = 0;
+  size_t work = searchCount;
+  while (google < googleCount || work < openLibraryCount) {
+    if (google < googleCount) addCandidate(Source::GoogleBooks, googleIds[google++]);
+    if (work < openLibraryCount) takeOpenLibrary(work++);
+  }
+  for (size_t i = topCount; i < searchCount; i++) takeOpenLibrary(i);
+  LOG_DBG("COV", "Found %d covers (Open Library %u, Google Books %u) for \"%s\"", candidateCount,
+          static_cast<unsigned>(openLibraryCount), static_cast<unsigned>(googleCount), bookTitle.c_str());
   return true;
 }
 
@@ -270,58 +371,96 @@ void CoverPickerActivity::findCandidates() {
     return;
   }
 
-  bool searched = search(title, author);
+  bool searched = search(title, author, true, true);
   // Author names in book metadata ("Tolkien, J. R. R.") do not always match.
-  if (searched && candidateCount == 0 && !author.empty() && HttpDownloader::lastStatus() != 0) {
-    searched = search(title, "");
+  // Only the sources that answered are asked again: a failed one would fail
+  // the same way, after another wait.
+  if (searched && candidateCount == 0 && !author.empty()) {
+    const bool openLibraryAnswered = openLibraryFailStep == nullptr;
+    const bool googleAnswered = googleFailStep == nullptr;
+    // A source left out keeps its earlier failure for the message below.
+    searched = search(title, "", openLibraryAnswered, googleAnswered);
   }
   if (!searched) {
-    showFailure(searchFailStep ? searchFailStep : "search", searchFailStatus);
+    showFailure(openLibraryFailStep ? openLibraryFailStep : "Open Library", openLibraryFailStatus,
+                googleFailStep ? googleFailStep : "Google Books", googleFailStatus);
     return;
   }
   if (candidateCount == 0) {
-    showMessage(tr(STR_COVER_NOT_FOUND));
+    // One source found nothing; a failed one may still have the book.
+    if (openLibraryFailStep) {
+      showFailure(openLibraryFailStep, openLibraryFailStatus);
+    } else if (googleFailStep) {
+      showFailure(googleFailStep, googleFailStatus);
+    } else {
+      showMessage(tr(STR_COVER_NOT_FOUND));
+    }
     return;
   }
 
-  // Download each candidate and make its grid thumb; drop the ones that fail.
+  // Download candidates until the grid is full; drop the ones that fail.
   const int found = candidateCount;
+  const int wanted = std::min(found, MAX_CANDIDATES);
   int kept = 0;
   bool anyDownloaded = false;
   int downloadStatus = 0;
   // Which part of a failed download broke, shown with the error (no serial log on the device).
   char downloadStep[64] = "cover download";
-  int noAnswerInARow = 0;
+  // Per source: one host can be down (or refuse our TLS) while the other works.
+  int noAnswerInARow[2] = {};
+  // Open Library files some images under more than one id; a download of the
+  // same byte size as a kept cover is taken as such a copy.
+  size_t keptBytes[MAX_CANDIDATES] = {};
   const std::string download = std::string(PICKER_DIR) + "/download.jpg";
-  for (int i = 0; i < found; i++) {
+  for (int i = 0; i < found && kept < MAX_CANDIDATES; i++) {
+    const bool google = candidates[i].source == Source::GoogleBooks;
+    int& noAnswer = noAnswerInARow[google ? 1 : 0];
+    // No answer twice (WiFi lost, server down): the rest would fail the same way.
+    if (noAnswer >= 2) continue;
     {
       RenderLock lock(*this);
-      snprintf(statusBuf, sizeof(statusBuf), tr(STR_COVER_DOWNLOADING), i + 1, found);
+      // The source shows on the device which one answered.
+      snprintf(statusBuf, sizeof(statusBuf), tr(STR_COVER_DOWNLOADING), kept + 1, wanted,
+               google ? "Google Books" : "Open Library");
     }
     setStatus(statusBuf);
-    const auto result = HttpDownloader::downloadToFile(coverUrl(candidates[i], 'M'), download);
+    const auto result = HttpDownloader::downloadToFile(coverUrl(candidates[i], false), download);
     if (result != HttpDownloader::OK) {
       downloadStatus = HttpDownloader::lastStatus();
       // Open Library answers with a redirect to archive.org, which serves the image.
       const char* where = result == HttpDownloader::FILE_ERROR     ? "SD write"
+                          : google                                 ? "books.google.com"
                           : HttpDownloader::lastAnswerRedirected() ? "archive.org"
                                                                    : "covers.openlibrary.org";
       snprintf(downloadStep, sizeof(downloadStep), "cover download at %s, %u KB block", where,
                static_cast<unsigned>(ESP.getMaxAllocHeap() / 1024));
-      LOG_ERR("COV", "Cover %u failed: %s (HTTP %d)", static_cast<unsigned>(candidates[i]), downloadStep,
-              downloadStatus);
-      // No answer twice (WiFi lost, server down): the rest would fail the same way.
-      if (downloadStatus == 0 && ++noAnswerInARow >= 2) break;
+      LOG_ERR("COV", "Cover %s failed: %s (HTTP %d)", candidates[i].id, downloadStep, downloadStatus);
+      if (downloadStatus == 0) {
+        // Both hosts would fail the same way.
+        if (WiFi.status() != WL_CONNECTED) break;
+        noAnswer++;
+      }
       continue;
     }
-    noAnswerInARow = 0;
+    noAnswer = 0;
     anyDownloaded = true;
+    size_t bytes = 0;
+    HalFile file;
+    if (Storage.openFileForRead("COV", download, file)) {
+      bytes = file.fileSize();
+      file.close();
+    }
+    if (bytes > 0 && std::find(keptBytes, keptBytes + kept, bytes) != keptBytes + kept) {
+      LOG_DBG("COV", "Cover %s repeats a kept one (%u bytes)", candidates[i].id, static_cast<unsigned>(bytes));
+      continue;
+    }
     const std::string medium = mediumPath(kept);
     if (!Storage.rename(download.c_str(), medium.c_str())) continue;
     if (!Txt::convertCoverImageToBmp(medium, thumbPath(kept), coverHeight)) {
       Storage.remove(medium.c_str());
       continue;
     }
+    keptBytes[kept] = bytes;
     candidates[kept++] = candidates[i];
   }
 
@@ -353,7 +492,7 @@ void CoverPickerActivity::saveChoice(const int index) {
   const std::string check = std::string(PICKER_DIR) + "/check.bmp";
   std::string source = mediumPath(index);
   if (WiFi.status() == WL_CONNECTED &&
-      HttpDownloader::downloadToFile(coverUrl(candidates[index], 'L'), large) == HttpDownloader::OK &&
+      HttpDownloader::downloadToFile(coverUrl(candidates[index], true), large) == HttpDownloader::OK &&
       Txt::convertCoverImageToBmp(large, check, coverHeight)) {
     source = large;
   }
@@ -378,7 +517,7 @@ void CoverPickerActivity::saveChoice(const int index) {
     RECENT_BOOKS.updateBook(bookPath, bookTitle, bookAuthor, epub.getThumbBmpPath());
     break;
   }
-  LOG_INF("COV", "Saved cover %u for %s", static_cast<unsigned>(candidates[index]), bookPath.c_str());
+  LOG_INF("COV", "Saved cover %s for %s", candidates[index].id, bookPath.c_str());
   finish();
 }
 
