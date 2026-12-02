@@ -1,5 +1,7 @@
 #pragma once
 
+#include <GoogleBooksJsonParser.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -41,8 +43,8 @@ class CoverPickerActivity final : public UiListActivity {
 
   enum class State : uint8_t { Wifi, Connecting, Working, Picking, Message };
   enum class Source : uint8_t { OpenLibrary, GoogleBooks };
-  // Fits GoogleBooksJsonParser::MAX_ID and a decimal Open Library id.
-  static constexpr size_t MAX_ID = 24;
+  // A Google Books volume id; a decimal Open Library id fits too.
+  static constexpr size_t MAX_ID = GoogleBooksJsonParser::MAX_ID;
   struct Candidate {
     Source source;
     // Open Library cover id (decimal) or Google Books volume id.

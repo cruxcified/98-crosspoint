@@ -4,7 +4,6 @@
 #include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
-#include <GoogleBooksJsonParser.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -293,7 +292,6 @@ bool CoverPickerActivity::searchOpenLibrary(const std::string& bookTitle, const 
 
 bool CoverPickerActivity::searchGoogleBooks(const std::string& bookTitle, const std::string& bookAuthor,
                                             char (*ids)[MAX_ID], size_t& count) {
-  static_assert(MAX_ID >= GoogleBooksJsonParser::MAX_ID, "Candidate ids must fit Google volume ids");
   // ~2.2 KB like the Open Library parser; freed when the search ends.
   googleFailStep = nullptr;
   googleFailStatus = 0;
