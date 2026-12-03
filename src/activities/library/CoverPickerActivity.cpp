@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <utility>
 
@@ -441,7 +442,7 @@ void CoverPickerActivity::findCandidates() {
   setStatus(tr(STR_COVER_SEARCHING));
   removePickerFiles();
   poolCount = nextCandidate = keptCount = 0;
-  for (uint8_t& count : noAnswerInARow) count = 0;
+  std::fill(std::begin(noAnswerInARow), std::end(noAnswerInARow), 0);
   if (WiFi.status() != WL_CONNECTED) {
     showFailure("WiFi", -1);
     return;
@@ -648,9 +649,10 @@ void CoverPickerActivity::loop() {
   }
   if (state == State::Picking) {
     UiListActivity::loop();
-    // The selection reached a page not downloaded yet.
+    // The selection reached a page not downloaded yet (listCount() is 0 once
+    // a save or Back has left Picking).
     const int pageEnd = (nav.selected / PAGE + 1) * PAGE;
-    if (state == State::Picking && keptCount < pageEnd && nextCandidate < poolCount) loadCovers(pageEnd);
+    if (keptCount < pageEnd && keptCount < listCount()) loadCovers(pageEnd);
     return;
   }
   if (state != State::Message) return;
