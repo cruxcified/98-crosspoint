@@ -54,7 +54,7 @@ TEST(GoogleBooksJsonParser, StopsAtCapacity) {
   parser.feed(json.data(), json.size());
   ASSERT_EQ(parser.volumeCount(), GoogleBooksJsonParser::MAX_VOLUMES);
   EXPECT_STREQ(parser.volumeAt(0), "VOL0");
-  EXPECT_STREQ(parser.volumeAt(GoogleBooksJsonParser::MAX_VOLUMES - 1), "VOL5");
+  EXPECT_STREQ(parser.volumeAt(GoogleBooksJsonParser::MAX_VOLUMES - 1), "VOL7");
 }
 
 TEST(GoogleBooksJsonParser, RejectsOverlongIds) {

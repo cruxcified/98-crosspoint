@@ -11,7 +11,7 @@
 // repeated ids and ids that do not look like volume ids are dropped.
 class GoogleBooksJsonParser {
  public:
-  static constexpr size_t MAX_VOLUMES = 6;
+  static constexpr size_t MAX_VOLUMES = 8;
   // Volume ids are 12 characters ("zyTCAlFPjgYC"); room to spare.
   static constexpr size_t MAX_ID = 24;
 
