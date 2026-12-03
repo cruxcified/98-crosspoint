@@ -124,7 +124,7 @@ You can also move the selection with **Up** and **Down** and open it with **Conf
 
 **Desktop Icons** and **Wallpaper** in **Settings → Display** change the desktop. With Desktop Icons set to "Books Only", only the recent books show and the apps are in the Start menu. With "None", the desktop is empty and **Confirm** opens the Start menu. With "All", the **Show** toggles in the same menu hide single apps from the desktop. Hidden apps stay in the Start menu.
 
-To pick a wallpaper by its picture, hold your finger on an empty part of the desktop. The Wallpaper screen shows "None" and the BMPs in `/sleep` as small black-and-white previews, the way the desktop will draw them. A file that cannot be read shows as a dark grey box. Tap one to set it and go back to the desktop; swipe up or down for more, or go **Back** to keep the current one. Like the Wallpaper setting, this works on the X4 Pro but not on the X3 or X4.
+To pick a wallpaper by its picture, hold your finger on an empty part of the desktop. The Wallpaper screen shows "None" and your custom sleep images (`/sleep.bmp`, and the BMPs in `/.sleep` and `/sleep`) as small black-and-white previews without names, the way the desktop will draw them. A file that cannot be read shows as a dark grey box. Tap one to set it and go back to the desktop; swipe up or down for more, or go **Back** to keep the current one. Like the Wallpaper setting, this works on the X4 Pro but not on the X3 or X4.
 
 The desktop and Start menu use the VCR OSD Mono pixel font. Characters it does not have (for example Cyrillic, Greek, Hebrew or Arabic) are drawn in Ubuntu. Settings and the other screens use the Ubuntu UI font, and book text keeps the reader font you chose.
 
@@ -293,7 +293,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 
 - **Show My Computer**, **Show My Books**, **Show Notepad**, **Show Network**, **Show Plugins**: Hide single app icons from the desktop. They apply only when Desktop Icons is "All". Settings, CoverFinder and recent books always show, and the Start menu still lists every app. **Show Plugins** also hides the OPDS Browser icon when it takes the Plugins place.
 
-- **Wallpaper**: "None" (the grey desktop) or a BMP from the `/sleep` folder. The picture is scaled to cover the desktop and dithered to black and white. Only `/sleep` is listed, not `/.sleep`. This option needs PSRAM, so it appears on the X4 Pro but not on the X3 or X4.
+- **Wallpaper**: "None" (the grey desktop) or one of the custom sleep images (`/sleep.bmp`, or a BMP in `/.sleep` or `/sleep`), listed by file name. The picture is scaled to cover the desktop and dithered to black and white. This option needs PSRAM, so it appears on the X4 Pro but not on the X3 or X4.
 
 - **UI Font**: Choose the font used for menus, library titles, and other interface text. The Windows 98 desktop keeps its own font. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 

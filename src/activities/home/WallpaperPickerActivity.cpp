@@ -1,6 +1,5 @@
 #include "WallpaperPickerActivity.h"
 
-#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -26,15 +25,13 @@ WallpaperPickerActivity::WallpaperPickerActivity(GfxRenderer& renderer, MappedIn
     : UiListActivity("WallpaperPicker", renderer, mappedInput) {}
 
 void WallpaperPickerActivity::onEnter() {
-  names = win98::listWallpapers(win98::MAX_WALLPAPERS, sizeof(SETTINGS.desktopWallpaper));
-  labels.clear();
-  labels.reserve(names.size());
+  paths = win98::listWallpapers(win98::MAX_WALLPAPERS, sizeof(SETTINGS.desktopWallpaper));
   int current = 0;
-  for (size_t i = 0; i < names.size(); ++i) {
-    labels.push_back(FsHelpers::getFileNameWithoutExtension(names[i]));
-    if (win98::wallpaperPath(names[i]) == SETTINGS.desktopWallpaper) current = static_cast<int>(i) + 1;
+  for (size_t i = 0; i < paths.size(); ++i) {
+    if (paths[i] == SETTINGS.desktopWallpaper) current = static_cast<int>(i) + 1;
   }
   std::fill(std::begin(slotEntry), std::end(slotEntry), -1);
+  drawnTop = -1;
   // Held so the first frame already starts on the wallpaper in use.
   RenderLock lock(*this);
   UiListActivity::onEnter();
@@ -52,9 +49,8 @@ const char* WallpaperPickerActivity::headerTitle() const { return tr(STR_W98_WAL
 void WallpaperPickerActivity::activateIndex(const int index) {
   if (index <= 0) {
     SETTINGS.desktopWallpaper[0] = '\0';
-  } else if (index <= static_cast<int>(names.size())) {
-    const std::string path = win98::wallpaperPath(names[index - 1]);
-    strncpy(SETTINGS.desktopWallpaper, path.c_str(), sizeof(SETTINGS.desktopWallpaper) - 1);
+  } else if (index <= static_cast<int>(paths.size())) {
+    strncpy(SETTINGS.desktopWallpaper, paths[index - 1].c_str(), sizeof(SETTINGS.desktopWallpaper) - 1);
     SETTINGS.desktopWallpaper[sizeof(SETTINGS.desktopWallpaper) - 1] = '\0';
   }
   SETTINGS.saveToFile();
@@ -75,7 +71,7 @@ void WallpaperPickerActivity::paintThumb(const int index, const int x, const int
       scratch = makeUniqueNoThrow<uint8_t[]>(thumbBytes);
       bits = scratch.get();
     }
-    if (bits) ok = win98::ditherWallpaperThumb(win98::wallpaperPath(names[index - 1]).c_str(), thumbW, thumbH, bits);
+    if (bits) ok = win98::ditherWallpaperThumb(paths[index - 1].c_str(), thumbW, thumbH, bits);
     // Only successes are kept, so a failure from low memory is retried.
     if (slab) slotEntry[slot] = ok ? index : -1;
   }
@@ -105,9 +101,9 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
   grid.columns = COLUMNS;
   grid.gap = GRID_GAP;
   grid.rowGap = 0;
-  grid.titleText = screen.theme().smallText;
-  grid.titleText.maxLines = 1;
-  const int lineHeight = screen.target().lineHeight(grid.titleText.font);
+  noneText = screen.theme().smallText;
+  noneText.align = fui::TextAlign::Center;
+  noneText.maxLines = 1;
   grid.rowHeight = static_cast<int16_t>(area.height / ROWS);
   const int scrollRoom = grid.scrollIndicatorWidth + grid.scrollIndicatorGap;
   const int cellWidth = (area.width - scrollRoom - (COLUMNS - 1) * GRID_GAP) / COLUMNS;
@@ -115,7 +111,7 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
   // Thumbs have the desktop's shape; the desktop is always portrait.
   const int deskW = std::min(renderer.getScreenWidth(), renderer.getScreenHeight());
   const int deskH = std::max(renderer.getScreenWidth(), renderer.getScreenHeight());
-  const int h = std::min(grid.rowHeight - 2 * RING_ROOM - lineHeight, (cellWidth - 2 * RING_ROOM) * deskH / deskW);
+  const int h = std::min(grid.rowHeight - 2 * RING_ROOM, (cellWidth - 2 * RING_ROOM) * deskH / deskW);
   const int w = h * deskW / deskH;
   if (w < 16 || h < 16) return;
   if (w != thumbW || h != thumbH || !slab) {
@@ -130,8 +126,8 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
 
   grid.coverSize = {static_cast<int16_t>(w), static_cast<int16_t>(h)};
   grid.cellInset = fui::Insets{RING_ROOM, 0, 0, 0};
-  grid.labelGap = RING_ROOM;
-  grid.labelHeight = static_cast<int16_t>(lineHeight);
+  grid.labelGap = 0;
+  grid.labelHeight = 0;  // pictures only
   grid.selectionIndicator = fui::CoverGridSelectionIndicator::CoverFrame;
   grid.selectedCoverFrameGap = RING_GAP;
   grid.selectedCoverFrameWidth = RING_WIDTH;
@@ -162,6 +158,9 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
   }
   top = std::min(top, lastTop);
   nav.top = top;
+  // Dithered pictures ghost through a fast refresh; clean once per new page.
+  if (drawnTop >= 0 && top != drawnTop) renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+  drawnTop = top;
   nav.drawnCount = count;
   nav.onListRendered(static_cast<uint16_t>(top), PAGE_ITEMS, true);
 
@@ -171,18 +170,20 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
   grid.action = ACTION_ROW;
   grid.inputMask = fui::InputTouch;
   grid.itemProviderUserData = this;
-  grid.itemProvider = [](const uint16_t index, void* user) {
-    const auto* self = static_cast<const WallpaperPickerActivity*>(user);
-    const char* label = index == 0 ? tr(STR_NONE_OPT) : self->labels[index - 1].c_str();
-    return fui::coverGridItem(label, index);
-  };
+  grid.itemProvider = [](const uint16_t index, void*) { return fui::coverGridItem(nullptr, index); };
   grid.coverPainterUserData = this;
   grid.coverPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::CoverGridItem&, const uint16_t index,
                          void* user) {
     auto* self = static_cast<WallpaperPickerActivity*>(user);
     if (index == 0) {
-      // "None" is the plain grey desktop.
+      // "None" is the plain grey desktop, named in a box in the middle.
       target.fill(rect, fui::Paint::dither(fui::Color::LightGray));
+      const int lineHeight = target.lineHeight(self->noneText.font);
+      const fui::Rect box{rect.x, static_cast<int16_t>(rect.y + (rect.height - lineHeight) / 2 - 4), rect.width,
+                          static_cast<int16_t>(lineHeight + 8)};
+      target.fill(box, fui::Paint::solid(fui::Color::White));
+      target.stroke(box, fui::Paint::solid(fui::Color::Black), 1, 0);
+      target.text(box.inset(fui::Insets{4, 4, 4, 4}), tr(STR_NONE_OPT), self->noneText);
     } else {
       target.fill(rect, fui::Paint::solid(fui::Color::White));
       self->paintThumb(index, rect.x, rect.y);

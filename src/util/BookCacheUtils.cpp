@@ -84,7 +84,7 @@ void sleepImageChanged(const char* path) {
     return;
   }
   removeSleepImageCaches(path, true);
-  if (strncasecmp(path, "/sleep/", 7) == 0) win98::forgetSavedWallpaper();
+  win98::forgetSavedWallpaper();
 }
 
 bool removeBookFile(const std::string& path) {

@@ -20,6 +20,10 @@ namespace {
 constexpr int MAX_SOURCE_WIDTH = 4096;
 constexpr int MAX_SOURCE_HEIGHT = 8192;
 
+// Where the Custom sleep screen finds its images (see SleepActivity).
+constexpr char ROOT_SLEEP_BMP[] = "/sleep.bmp";
+constexpr const char* SLEEP_DIRS[] = {"/sleep", "/.sleep"};
+
 // The last finished wallpaper frame, in framebuffer format. One frame
 // (48 KB on the X4 Pro) in PSRAM while a wallpaper is set, so desktop redraws
 // and returns skip the SD read and dither. Touched only by the render task,
@@ -34,12 +38,12 @@ Cache cache;
 // The finished frame on the card, so a wake (a full restart, which empties
 // PSRAM) copies 48 KB instead of reading and dithering the BMP again.
 // Layout: magic, key length, key, frame size, frame.
-// Changing a /sleep file deletes it (forgetSavedWallpaper), since file
+// Changing a sleep image deletes it (forgetSavedWallpaper), since file
 // dates are not reliable keys. Change the magic when the dither output changes.
 constexpr char SAVED_FRAME_FILE[] = "/.crosspoint/wallpaper_frame.bin";
 constexpr uint32_t SAVED_FRAME_MAGIC = 0x57393857;  // "W98W"
-// The key is the wallpaper path (at most 95 bytes) plus size, date and screen size.
-constexpr uint32_t MAX_KEY_LENGTH = 160;
+// The key is the wallpaper path (at most 159 bytes) plus size, date and screen size.
+constexpr uint32_t MAX_KEY_LENGTH = 200;
 
 bool loadSavedFrame(const GfxRenderer& r, const std::string& key) {
   if (key.size() > MAX_KEY_LENGTH) return false;
@@ -153,8 +157,6 @@ bool ditherToScreen(const GfxRenderer& r, const Bitmap& bmp) {
 
 }  // namespace
 
-std::string wallpaperPath(const std::string& name) { return std::string(WALLPAPER_DIR) + "/" + name; }
-
 bool wallpaperSupported() { return HalMemory::getPsramHeap().largestBlockBytes > 0; }
 
 std::string wallpaperKey(const GfxRenderer& r, const char* path) {
@@ -218,21 +220,24 @@ bool ditherWallpaperThumb(const char* path, const int w, const int h, uint8_t* b
 }
 
 std::vector<std::string> listWallpapers(const size_t limit, const size_t maxPathLen) {
-  std::vector<std::string> names;
-  auto dir = Storage.open(WALLPAPER_DIR);
-  if (!dir || !dir.isDirectory()) return names;
-  names.reserve(limit);
-  const size_t prefix = strlen(WALLPAPER_DIR) + 1;
-  char name[128];
-  for (auto entry = dir.openNextFile(); entry && names.size() < limit; entry = dir.openNextFile()) {
-    if (entry.isDirectory()) continue;
-    entry.getName(name, sizeof(name));
-    if (name[0] == '\0' || name[0] == '.' || !FsHelpers::hasBmpExtension(name)) continue;
-    if (prefix + strlen(name) >= maxPathLen) continue;  // would not fit in the setting
-    names.emplace_back(name);
+  std::vector<std::string> paths;
+  paths.reserve(limit);
+  if (Storage.exists(ROOT_SLEEP_BMP)) paths.emplace_back(ROOT_SLEEP_BMP);
+  char name[256];
+  for (const char* dirPath : SLEEP_DIRS) {
+    auto dir = Storage.open(dirPath);
+    if (!dir || !dir.isDirectory()) continue;
+    const size_t prefix = strlen(dirPath) + 1;
+    for (auto entry = dir.openNextFile(); entry && paths.size() < limit; entry = dir.openNextFile()) {
+      if (entry.isDirectory()) continue;
+      entry.getName(name, sizeof(name));
+      if (name[0] == '\0' || name[0] == '.' || !FsHelpers::hasBmpExtension(name)) continue;
+      if (prefix + strlen(name) >= maxPathLen) continue;  // would not fit in the setting
+      paths.emplace_back(std::string(dirPath) + '/' + name);
+    }
   }
-  std::sort(names.begin(), names.end());
-  return names;
+  std::sort(paths.begin(), paths.end());
+  return paths;
 }
 
 }  // namespace win98

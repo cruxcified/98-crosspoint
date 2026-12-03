@@ -7,15 +7,11 @@
 
 class GfxRenderer;
 
-// Desktop wallpaper drawn from a BMP in the sleep folder.
+// Desktop wallpaper drawn from one of the custom sleep images.
 namespace win98 {
 
-constexpr char WALLPAPER_DIR[] = "/sleep";
 // Most wallpapers listed. Settings shows them as an enum with uint8_t indexes.
 constexpr size_t MAX_WALLPAPERS = 60;
-
-// Full path of a file name from listWallpapers(), as stored in the settings.
-std::string wallpaperPath(const std::string& name);
 
 // Wallpapers need PSRAM for the cached frame; without it every desktop
 // redraw would re-read and re-dither the BMP.
@@ -35,7 +31,7 @@ bool drawWallpaper(const GfxRenderer& r, const char* path, const std::string& ke
 // Frees the cached frame (no wallpaper set).
 void releaseWallpaper();
 
-// Deletes the frame saved on the card. Call when a file in WALLPAPER_DIR changes.
+// Deletes the frame saved on the card. Call when a custom sleep image changes.
 void forgetSavedWallpaper();
 
 // Dithers the BMP at `path` like the wallpaper, scaled to cover a w x h box,
@@ -43,8 +39,9 @@ void forgetSavedWallpaper();
 // the source rows the box samples. False if the file cannot be read.
 bool ditherWallpaperThumb(const char* path, int w, int h, uint8_t* bits);
 
-// Sorted BMP file names in WALLPAPER_DIR whose full path fits in
-// `maxPathLen` bytes (with the terminator), at most `limit` of them.
+// Sorted full paths of the BMPs the Custom sleep screen reads (/sleep.bmp,
+// /sleep and /.sleep) that fit in `maxPathLen` bytes (with the terminator),
+// at most `limit` of them.
 std::vector<std::string> listWallpapers(size_t limit, size_t maxPathLen);
 
 }  // namespace win98
