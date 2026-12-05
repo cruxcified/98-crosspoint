@@ -6,8 +6,9 @@
 #include <cstdint>
 
 // Collects cover ids from Open Library JSON as it streams in:
-// - search.json: "cover_i" of each doc, and the first "/works/..." key;
-// - works/<id>/editions.json: the first id of each entry's "covers" array.
+// - search.json: every "cover_i" (a hit's own and its nested edition's), and
+//   the first "/works/..." key;
+// - works/<id>.json: every id of the work's "covers" array.
 // Fixed-size storage; ids past MAX_COVERS and repeated ids are dropped.
 class OpenLibraryJsonParser {
  public:
@@ -26,17 +27,22 @@ class OpenLibraryJsonParser {
 
   size_t coverCount() const { return count; }
   uint32_t coverAt(size_t index) const { return index < count ? covers[index] : 0; }
+  // Ids collected before the first search hit ended: that hit's own covers.
+  // All ids when the response had no hits list.
+  size_t firstHitCoverCount() const { return firstHitDone ? firstHitCount : count; }
   // First work key seen ("/works/OL123W"), or empty.
   const char* workKey() const { return work; }
 
  private:
-  enum class LastKey : uint8_t { NONE, COVER_I, COVERS, KEY };
+  enum class LastKey : uint8_t { NONE, COVER_I, COVERS, KEY, DOCS };
 
   static void sOnKey(void* ctx, const char* key, size_t len);
   static void sOnString(void* ctx, const char* value, size_t len);
   static void sOnNumber(void* ctx, const char* value, size_t len);
   static void sOnValue(void* ctx);
   static void sOnBool(void* ctx, bool value);
+  static void sOnObjectStart(void* ctx);
+  static void sOnObjectEnd(void* ctx);
   static void sOnArrayStart(void* ctx);
   static void sOnArrayEnd(void* ctx);
 
@@ -44,10 +50,14 @@ class OpenLibraryJsonParser {
 
   StreamingJsonParser parser;
   LastKey lastKey = LastKey::NONE;
-  // Inside a "covers" array (depth counts nested arrays), and whether its
-  // first id was taken.
+  // Inside a "covers" array (depth counts nested arrays).
   uint8_t coversDepth = 0;
-  bool coversTaken = false;
+  // Objects and arrays open. A search hit is an object at depth 3, inside the
+  // root object's "docs" array (depth 2).
+  uint8_t depth = 0;
+  bool inDocs = false;
+  bool firstHitDone = false;
+  size_t firstHitCount = 0;
 
   uint32_t covers[MAX_COVERS] = {};
   size_t count = 0;
