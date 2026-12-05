@@ -186,17 +186,23 @@ void WallpaperPickerActivity::buildScreen(UiScreen& screen) {
   grid.coverPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::CoverGridItem&, const uint16_t index,
                          void* user) {
     auto* self = static_cast<WallpaperPickerActivity*>(user);
-    if (index < FIRST_IMAGE) {
-      // "None" is the plain grey desktop; "Online" is blank. Each is
-      // named in a box in the middle.
-      target.fill(rect, index == 0 ? fui::Paint::dither(fui::Color::LightGray) : fui::Paint::solid(fui::Color::White));
+    // "None" is the plain grey desktop; "Online" is blank. Each is named in a
+    // box in the middle.
+    auto labelCell = [&](const fui::Paint fill, const char* text) {
+      target.fill(rect, fill);
       const int lineHeight = target.lineHeight(self->labelText.font);
       const fui::Rect box{rect.x, static_cast<int16_t>(rect.y + (rect.height - lineHeight) / 2 - 4), rect.width,
                           static_cast<int16_t>(lineHeight + 8)};
       target.fill(box, fui::Paint::solid(fui::Color::White));
       target.stroke(box, fui::Paint::solid(fui::Color::Black), 1, 0);
-      target.text(box.inset(fui::Insets{4, 4, 4, 4}), index == 0 ? tr(STR_NONE_OPT) : tr(STR_WP_ONLINE_ENTRY),
-                  self->labelText);
+      target.text(box.inset(fui::Insets{4, 4, 4, 4}), text, self->labelText);
+    };
+    if (index == 0) {
+      labelCell(fui::Paint::dither(fui::Color::LightGray), tr(STR_NONE_OPT));
+#ifdef BOARD_HAS_PSRAM
+    } else if (index == ONLINE_ENTRY) {
+      labelCell(fui::Paint::solid(fui::Color::White), tr(STR_WP_ONLINE_ENTRY));
+#endif
     } else {
       target.fill(rect, fui::Paint::solid(fui::Color::White));
       self->paintThumb(index, rect.x, rect.y);
