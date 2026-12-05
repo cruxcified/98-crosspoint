@@ -79,6 +79,11 @@ void removeSleepImageCaches(const std::string& path, const bool dropOldFormat) {
 void sleepImageChanged(const char* path) {
   path = skipExtraLeadingSlashes(path);
   // FAT names are case-insensitive.
+  const size_t wallpaperDirLen = strlen(win98::WALLPAPER_DIR);
+  if (strncasecmp(path, win98::WALLPAPER_DIR, wallpaperDirLen) == 0 && path[wallpaperDirLen] == '/') {
+    win98::forgetSavedWallpaper();
+    return;
+  }
   if (strcasecmp(path, "/sleep.bmp") != 0 && strncasecmp(path, "/sleep/", 7) != 0 &&
       strncasecmp(path, "/.sleep/", 8) != 0) {
     return;

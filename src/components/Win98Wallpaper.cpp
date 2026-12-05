@@ -20,9 +20,11 @@ namespace {
 constexpr int MAX_SOURCE_WIDTH = 4096;
 constexpr int MAX_SOURCE_HEIGHT = 8192;
 
-// Where the Custom sleep screen finds its images (see SleepActivity).
+// The desktop-only folder, then where the Custom sleep screen finds its
+// images (see SleepActivity). The desktop-only folder comes first so that
+// MAX_WALLPAPERS never leaves out a wallpaper saved by the Online screen.
 constexpr char ROOT_SLEEP_BMP[] = "/sleep.bmp";
-constexpr const char* SLEEP_DIRS[] = {"/sleep", "/.sleep"};
+constexpr const char* WALLPAPER_DIRS[] = {WALLPAPER_DIR, "/sleep", "/.sleep"};
 
 // The last finished wallpaper frame, in framebuffer format. One frame
 // (48 KB on the X4 Pro) in PSRAM while a wallpaper is set, so desktop redraws
@@ -38,8 +40,8 @@ Cache cache;
 // The finished frame on the card, so a wake (a full restart, which empties
 // PSRAM) copies 48 KB instead of reading and dithering the BMP again.
 // Layout: magic, key length, key, frame size, frame.
-// Changing a sleep image deletes it (forgetSavedWallpaper), since file
-// dates are not reliable keys. Change the magic when the dither output changes.
+// Changing a sleep image or a /wallpapers file deletes it
+// (forgetSavedWallpaper), since file dates are not reliable keys. Change the magic when the dither output changes.
 constexpr char SAVED_FRAME_FILE[] = "/.crosspoint/wallpaper_frame.bin";
 constexpr uint32_t SAVED_FRAME_MAGIC = 0x57393857;  // "W98W"
 // The key is the wallpaper path (at most 159 bytes) plus size, date and screen size.
@@ -224,7 +226,7 @@ std::vector<std::string> listWallpapers(const size_t limit, const size_t maxPath
   paths.reserve(limit);
   if (Storage.exists(ROOT_SLEEP_BMP)) paths.emplace_back(ROOT_SLEEP_BMP);
   char name[256];
-  for (const char* dirPath : SLEEP_DIRS) {
+  for (const char* dirPath : WALLPAPER_DIRS) {
     auto dir = Storage.open(dirPath);
     if (!dir || !dir.isDirectory()) continue;
     const size_t prefix = strlen(dirPath) + 1;

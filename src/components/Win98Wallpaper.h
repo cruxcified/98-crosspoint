@@ -13,6 +13,9 @@ namespace win98 {
 // Most wallpapers listed. Settings shows them as an enum with uint8_t indexes.
 constexpr size_t MAX_WALLPAPERS = 60;
 
+// Desktop-only wallpapers (the sleep screen does not use them).
+constexpr char WALLPAPER_DIR[] = "/wallpapers";
+
 // Wallpapers need PSRAM for the cached frame; without it every desktop
 // redraw would re-read and re-dither the BMP.
 bool wallpaperSupported();
@@ -40,8 +43,8 @@ void forgetSavedWallpaper();
 bool ditherWallpaperThumb(const char* path, int w, int h, uint8_t* bits);
 
 // Sorted full paths of the BMPs the Custom sleep screen reads (/sleep.bmp,
-// /sleep and /.sleep) that fit in `maxPathLen` bytes (with the terminator),
-// at most `limit` of them.
+// /sleep and /.sleep) and of those in WALLPAPER_DIR that fit in `maxPathLen`
+// bytes (with the terminator), at most `limit` of them.
 std::vector<std::string> listWallpapers(size_t limit, size_t maxPathLen);
 
 }  // namespace win98
