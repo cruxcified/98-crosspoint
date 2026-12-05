@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
@@ -675,14 +676,16 @@ void NotepadActivity::showOpenList() {
     }
   }
   openChoices.clear();
-  for (auto& entry : newest) openChoices.push_back(std::move(entry.name));
+  std::transform(newest.begin(), newest.end(), std::back_inserter(openChoices),
+                 [](Entry& entry) { return std::move(entry.name); });
   if (openChoices.empty()) {
     showMessage(tr(STR_NOTEPAD_OPEN), tr(STR_NOTEPAD_NO_FILES));
     return;
   }
   std::vector<const char*> labels;
   labels.reserve(openChoices.size());
-  for (const auto& choice : openChoices) labels.push_back(choice.c_str());
+  std::transform(openChoices.begin(), openChoices.end(), std::back_inserter(labels),
+                 [](const std::string& choice) { return choice.c_str(); });
   popup.show(tr(STR_NOTEPAD_OPEN), labels.data(), static_cast<int>(labels.size()), 0, [this](const int choice) {
     if (choice >= 0 && choice < static_cast<int>(openChoices.size())) {
       openFile(std::string(NOTES_DIR) + "/" + openChoices[choice]);

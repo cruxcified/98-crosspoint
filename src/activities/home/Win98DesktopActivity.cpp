@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -218,9 +219,8 @@ void Win98DesktopActivity::onEnter() {
   desktopItems.clear();
   desktopItems.reserve(menuItems.size() + MAX_DESKTOP_BOOKS);
   if (SETTINGS.desktopIcons == CrossPointSettings::DESKTOP_ICONS_ALL) {
-    for (const Item& item : menuItems) {
-      if (shownOnDesktop(item.action)) desktopItems.push_back(item);
-    }
+    std::copy_if(menuItems.begin(), menuItems.end(), std::back_inserter(desktopItems),
+                 [](const Item& item) { return shownOnDesktop(item.action); });
   }
   const bool showBooks = SETTINGS.desktopIcons != CrossPointSettings::DESKTOP_ICONS_NONE;
   bookCount = 0;
