@@ -9,6 +9,8 @@ void clearBookCache(const std::string& path);
 // Call after the file at `path` is replaced or removed. If it is a custom sleep
 // image (/sleep.bmp, or a file in /sleep or /.sleep), removes its converted
 // copies in /.crosspoint so the next sleep converts it again. Other images keep theirs.
+// Desktop-only wallpapers (/wallpapers) have no such copies, but the desktop's
+// saved frame is dropped for them too.
 void sleepImageChanged(const char* path);
 
 // "/.crosspoint/sleep_<path hash>_": every converted copy of the sleep image at `path` starts with it.

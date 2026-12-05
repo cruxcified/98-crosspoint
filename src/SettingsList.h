@@ -172,7 +172,8 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
 
 inline constexpr char WALLPAPER_SETTING_KEY[] = "desktopWallpaper";
 
-// Desktop wallpaper: "None" plus the custom sleep images, shown by file name.
+// Desktop wallpaper: "None" plus the custom sleep images and /wallpapers,
+// shown by file name.
 // The full path persists in SETTINGS.desktopWallpaper (saved/loaded manually).
 inline SettingInfo buildWallpaperSetting(std::vector<std::string> paths) {
   SettingInfo s;
