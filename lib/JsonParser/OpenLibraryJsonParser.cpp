@@ -9,14 +9,15 @@ bool keyIs(const char* key, const size_t len, const char* name) {
 }  // namespace
 
 OpenLibraryJsonParser::OpenLibraryJsonParser()
-    : parser(JsonCallbacks{this, sOnKey, sOnString, sOnNumber, sOnBool, sOnValue, sOnValue, sOnValue, sOnArrayStart,
-                           sOnArrayEnd}) {}
+    : parser(JsonCallbacks{this, sOnKey, sOnString, sOnNumber, sOnBool, sOnValue, sOnObjectStart, sOnObjectEnd,
+                           sOnArrayStart, sOnArrayEnd}) {}
 
 void OpenLibraryJsonParser::beginResponse() {
   parser.reset();
   lastKey = LastKey::NONE;
   coversDepth = 0;
-  coversTaken = false;
+  depth = 0;
+  inDocs = false;
 }
 
 void OpenLibraryJsonParser::feed(const char* data, const size_t len) { parser.feed(data, len); }
@@ -43,6 +44,8 @@ void OpenLibraryJsonParser::sOnKey(void* ctx, const char* key, const size_t len)
     self->lastKey = LastKey::COVERS;
   } else if (keyIs(key, len, "key")) {
     self->lastKey = LastKey::KEY;
+  } else if (keyIs(key, len, "docs")) {
+    self->lastKey = LastKey::DOCS;
   } else {
     self->lastKey = LastKey::NONE;
   }
@@ -61,10 +64,7 @@ void OpenLibraryJsonParser::sOnString(void* ctx, const char* value, const size_t
 void OpenLibraryJsonParser::sOnNumber(void* ctx, const char* value, const size_t len) {
   auto* self = static_cast<OpenLibraryJsonParser*>(ctx);
   if (self->coversDepth == 1) {
-    if (!self->coversTaken) {
-      self->coversTaken = true;
-      self->addCover(value, len);
-    }
+    self->addCover(value, len);
     return;
   }
   if (self->coversDepth == 0 && self->lastKey == LastKey::COVER_I) self->addCover(value, len);
@@ -78,18 +78,38 @@ void OpenLibraryJsonParser::sOnValue(void* ctx) {
   if (self->coversDepth == 0) self->lastKey = LastKey::NONE;
 }
 
+void OpenLibraryJsonParser::sOnObjectStart(void* ctx) {
+  auto* self = static_cast<OpenLibraryJsonParser*>(ctx);
+  self->depth++;
+  sOnValue(ctx);
+}
+
+void OpenLibraryJsonParser::sOnObjectEnd(void* ctx) {
+  auto* self = static_cast<OpenLibraryJsonParser*>(ctx);
+  if (self->inDocs && self->depth == 3 && !self->firstHitDone) {
+    self->firstHitDone = true;
+    self->firstHitCount = self->count;
+  }
+  if (self->depth > 0) self->depth--;
+  sOnValue(ctx);
+}
+
 void OpenLibraryJsonParser::sOnArrayStart(void* ctx) {
   auto* self = static_cast<OpenLibraryJsonParser*>(ctx);
+  self->depth++;
   if (self->coversDepth > 0) {
     self->coversDepth++;
   } else if (self->lastKey == LastKey::COVERS) {
     self->coversDepth = 1;
-    self->coversTaken = false;
+  } else if (self->lastKey == LastKey::DOCS && self->depth == 2) {
+    self->inDocs = true;
   }
   self->lastKey = LastKey::NONE;
 }
 
 void OpenLibraryJsonParser::sOnArrayEnd(void* ctx) {
   auto* self = static_cast<OpenLibraryJsonParser*>(ctx);
+  if (self->depth == 2) self->inDocs = false;
+  if (self->depth > 0) self->depth--;
   if (self->coversDepth > 0) self->coversDepth--;
 }

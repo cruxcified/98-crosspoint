@@ -9,8 +9,9 @@
 #include "util/ButtonNavigator.h"
 
 // Win98-style home screen: desktop icons, a taskbar with Start button and
-// clock, and a Start menu. Replaces HomeActivity as the home activity, so it
-// keeps the "Home" name the activity manager checks for.
+// clock, a Start menu, and a Date/Time window opened from the clock.
+// Replaces HomeActivity as the home activity, so it keeps the "Home" name the
+// activity manager checks for.
 class Win98DesktopActivity final : public Activity {
  public:
   explicit Win98DesktopActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -37,6 +38,9 @@ class Win98DesktopActivity final : public Activity {
     Opds,
     ShutDown
   };
+
+  // At most one window sits over the desktop.
+  enum class Overlay : uint8_t { None, StartMenu, DateTime };
 
   struct Item {
     Action action;
@@ -75,7 +79,7 @@ class Win98DesktopActivity final : public Activity {
   // Written by loop(), read by render().
   std::atomic<int> selected{0};
   std::atomic<int> menuSelected{0};
-  std::atomic<bool> menuOpen{false};
+  std::atomic<Overlay> overlay{Overlay::None};
 
   // Clock text last drawn; render() writes it under the render lock.
   char shownClock[12] = {};
@@ -89,14 +93,22 @@ class Win98DesktopActivity final : public Activity {
   Box startMenu() const;
   Box menuRow(int index) const;
   int taskbarTop() const;
+  // Date/Time window, anchored above the tray. Touch builds only: a tap
+  // on the tray is the only way to open it.
+  Box clockWindow() const;
+  Box clockCloseButton() const;
+  Box clockOkButton() const;
+  Box clockAdjustButton() const;
 
   // Not on an icon or the taskbar.
   bool onDesktopBackground(int x, int y) const;
   void handleTap(int x, int y);
+  void handleClockTap(int x, int y);
   void activate(Action action, int book = 0);
   void checkClock();
 
   void drawDesktop(int selectedIndex) const;
   void drawTaskbar(bool startPressed);
   void drawStartMenu(int selectedIndex) const;
+  void drawClockWindow() const;
 };

@@ -26,6 +26,7 @@ namespace {
 
 using win98::drawArrow;
 using win98::drawButton;
+using win98::drawCloseButton;
 using win98::drawRaised;
 using win98::drawSunken;
 
@@ -764,15 +765,7 @@ void NotepadActivity::drawWindow(const Layout& l) const {
 
   // [x] close button.
   const Box& c = l.closeButton;
-  drawButton(renderer, c.x, c.y, c.w, c.h);
-  const int cx = c.x + c.w / 2 - 1;
-  const int cy = c.y + c.h / 2 - 1;
-  for (int d = -4; d <= 4; ++d) {
-    renderer.drawPixel(cx + d, cy + d);
-    renderer.drawPixel(cx + d + 1, cy + d);
-    renderer.drawPixel(cx + d, cy - d);
-    renderer.drawPixel(cx + d + 1, cy - d);
-  }
+  drawCloseButton(renderer, c.x, c.y, c.w, c.h);
 }
 
 void NotepadActivity::drawMenuBar(const Layout& l) const {
