@@ -42,6 +42,15 @@ constexpr auto kSleepClean = HalDisplay::FULL_REFRESH;
 constexpr auto kSleepClean = HalDisplay::HALF_REFRESH;
 #endif
 
+// Full-screen sleep modes clean to white before the image, since one refresh
+// straight to the image can leave the old screen visible. X4 Pro skips it:
+// its HALF refresh drives every pixel, and the clean was a white flash.
+#if FREEINK_DEVICE_X4PRO
+constexpr bool kWhiteCleanBeforeSleepImage = false;
+#else
+constexpr bool kWhiteCleanBeforeSleepImage = true;
+#endif
+
 // The absolute gray paint has no base pass. On Metalio the prior screen shows
 // through it after the panel sits unpowered, so clean with 0xF7 first.
 void cleanBeforeAbsoluteGray(GfxRenderer& renderer) {
@@ -770,9 +779,8 @@ void SleepActivity::onEnter() {
   }
 
   // No "Going to sleep" popup here: this clean would erase it at once.
-  // Every mode below replaces the whole screen. One clean straight to the new
-  // image leaves the old screen visible, so clean to white first (BLANK is that clean).
-  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::BLANK) {
+  // BLANK draws its own white clean.
+  if (kWhiteCleanBeforeSleepImage && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::BLANK) {
     renderer.clearScreen();
     renderer.displayBuffer(kSleepClean);
   }
@@ -840,9 +848,8 @@ void SleepActivity::renderCustomSleepScreen() const {
   renderDefaultSleepScreen();
 }
 
-// Sleep screens paint with kSleepClean (after the white clean in onEnter): HALF, not
-// the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
-// complaint), except on Metalio.
+// Sleep screens paint with kSleepClean: HALF, not the multi-flash GC waveform
+// (0xF7) that FULL_REFRESH selects (#2471's blinking complaint), except on Metalio.
 void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
@@ -904,8 +911,8 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     return;
   }
   if (absolute) {
-    // Full-screen modes already cleaned to white in onEnter; Cover + Transparent
-    // skips that clean, so its plain-cover fallback cleans here.
+    // Full-screen modes cleaned to white in onEnter (kWhiteCleanBeforeSleepImage);
+    // Cover + Transparent skips that clean, so its plain-cover fallback cleans here.
     if (preserveBackground || SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       cleanBeforeAbsoluteGray(renderer);
     }

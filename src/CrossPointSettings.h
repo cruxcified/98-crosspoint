@@ -405,7 +405,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t desktopShowNotepad = 1;
   uint8_t desktopShowNetwork = 1;
   uint8_t desktopShowPlugins = 1;  // also covers OPDS, which takes the Plugins slot
-  char desktopWallpaper[96] = "";
+  char desktopWallpaper[160] = "";
   // My Books cover grid: title under each cover (0 = hidden, covers grow into the space).
   uint8_t libraryCoverTitles = 0;
   // Save successful dictionary lookups to vocabulary history (default off).
